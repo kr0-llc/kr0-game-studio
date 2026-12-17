@@ -1,0 +1,70 @@
+name: Studio site
+
+# Builds the kr0 Game Studio website in studio-site/ and, on main, uploads it to the public
+# Cloud Storage bucket kr0-game-studio-site (project kr0-home).
+# Live: https://storage.googleapis.com/kr0-game-studio-site/index.html
+# Auth reuses the deploy's Workload Identity Federation (GCP_WIF_PROVIDER, GCP_DEPLOY_SA). One-time
+# setup: the deploy service account needs roles/storage.objectAdmin on that bucket (studio-site/README.md).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'studio-site/**'
+      - '.github/workflows/deploy-studio-site.yml'
+  pull_request:
+    paths:
+      - 'studio-site/**'
+      - '.github/workflows/deploy-studio-site.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: studio-site-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUCKET: kr0-game-studio-site
+
+jobs:
+  build-and-deploy:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: studio-site
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          # Hosted runners only: a self-hosted runner keeps ~/.npm between jobs, and restoring the 1.2 GB Actions cache cost ~90 s a job
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
+          cache-dependency-path: studio-site/package-lock.json
+      - run: npm ci
+      - name: Install Chromium for the PDFs
+        # On a self-hosted runner this may lack system libraries; the build then ships the committed PDFs.
+        continue-on-error: true
+        run: npx playwright install chromium
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: studio-site
+          path: studio-site/dist
+          retention-days: 7
+
+      - uses: google-github-actions/auth@v3
+        if: github.event_name != 'pull_request'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v3
+        if: github.event_name != 'pull_request'
+      - name: Upload to Cloud Storage
+        if: github.event_name != 'pull_request'
+        run: |
+          # cp, not rsync: rsync needs storage.buckets.get, which the deployer's objectAdmin grant lacks
+          gcloud storage cp --recursive "dist/*" "gs://${BUCKET}/" --cache-control="public, max-age=300"
+          curl -fsS -o /dev/null "https://storage.googleapis.com/${BUCKET}/index.html"
+          echo "Live at https://storage.googleapis.com/${BUCKET}/index.html" >> "$GITHUB_STEP_SUMMARY"

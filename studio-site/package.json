@@ -1,0 +1,13 @@
+{
+  "name": "kr0-game-studio-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:fast": "node scripts/build.mjs --no-pdf",
+    "serve": "npx --yes http-server dist -p 8080 -c-1"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1"
+  }
+}
